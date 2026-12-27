@@ -12,7 +12,7 @@ python3 -c "
 import pygame
 pygame.init()
 s = pygame.Surface((64, 64), pygame.SRCALPHA)
-pygame.draw.rect(s, (65, 165, 255), (10, 34, 44, 18), border_radius=4)
+pygame.draw.rect(s, (65, 165, 255), (10, 34, 44, 18))
 pygame.draw.circle(s, (65, 165, 255), (32, 32), 12)
 pygame.draw.line(s, (255, 255, 255), (32, 30), (54, 16), 5)
 pygame.image.save(s, '$APP_DIR/icon.png')
