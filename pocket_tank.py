@@ -127,6 +127,27 @@ def main():
             "winner": ""
         }
 
+    def apply_control_step(p1, label, is_tap=False):
+        """Applies an immediate step on tap, or continuous smooth movement when held."""
+        move_step = 4.0 if is_tap else 1.5
+        fuel_cost = 1.5 if is_tap else 0.5
+        val_step = 2.0 if is_tap else 1.0
+
+        if label == "L" and p1["fuel"] > 0 and p1["x"] > 24:
+            p1["x"] = max(24, p1["x"] - move_step)
+            p1["fuel"] = max(0, p1["fuel"] - fuel_cost)
+        elif label == "R" and p1["fuel"] > 0 and p1["x"] < WORLD_WIDTH // 2 - 40:
+            p1["x"] = min(WORLD_WIDTH // 2 - 40, p1["x"] + move_step)
+            p1["fuel"] = max(0, p1["fuel"] - fuel_cost)
+        elif label == "A+":
+            p1["angle"] = min(180, p1["angle"] + val_step)
+        elif label == "A-":
+            p1["angle"] = max(0, p1["angle"] - val_step)
+        elif label == "P+":
+            p1["power"] = min(100, p1["power"] + val_step)
+        elif label == "P-":
+            p1["power"] = max(10, p1["power"] - val_step)
+
     def spawn_explosion(state, wx, wy):
         state["impact_pos"] = (max(0, min(WORLD_WIDTH - 1, wx)), min(PLAY_HEIGHT - 5, wy))
         state["shockwave"] = {"x": wx, "y": wy, "r": 4.0, "alpha": 255}
@@ -258,6 +279,36 @@ def main():
     app_screen = "HOME"
     state = new_match()
     held_btn = None
+    held_delay = 0
+
+    def handle_pointer_down(vpos):
+        nonlocal app_screen, state, held_btn, held_delay
+        if app_screen == "HOME":
+            if home_play_btn.collidepoint(vpos):
+                state = new_match()
+                app_screen = "PLAYING"
+        elif app_screen == "PLAYING":
+            for label, rect, _ in controls:
+                if rect.collidepoint(vpos):
+                    if label == "RST":
+                        state = new_match()
+                        held_btn = None
+                    elif label == "FIRE" and state["turn"] == "P1":
+                        state["proj"] = fire_shot(state["p1"], state["terrain"])
+                        state["turn"] = "P1_FLY"
+                        held_btn = None
+                    elif state["turn"] == "P1":
+                        # Apply immediate tap step AND arm press-and-hold
+                        apply_control_step(state["p1"], label, is_tap=True)
+                        held_btn = label
+                        held_delay = 220  # Wait 220ms before continuous repeat starts
+                    break
+        elif app_screen == "GAME_OVER":
+            if go_restart_btn.collidepoint(vpos):
+                state = new_match()
+                app_screen = "PLAYING"
+            elif go_home_btn.collidepoint(vpos):
+                app_screen = "HOME"
 
     while True:
         dt = clock.tick(60)
@@ -274,36 +325,21 @@ def main():
                     pass
                 
             elif event.type == pygame.MOUSEBUTTONDOWN:
-                pos = to_virtual_pos(event.pos)
-                
-                if app_screen == "HOME":
-                    if home_play_btn.collidepoint(pos):
-                        state = new_match()
-                        app_screen = "PLAYING"
+                handle_pointer_down(to_virtual_pos(event.pos))
+
+            elif event.type == pygame.FINGERDOWN:
+                # Direct touchscreen support (normalized 0.0-1.0 coordinates)
+                handle_pointer_down((int(event.x * WIDTH), int(event.y * HEIGHT)))
                         
-                elif app_screen == "PLAYING":
-                    for label, rect, _ in controls:
-                        if rect.collidepoint(pos):
-                            if label == "RST":
-                                state = new_match()
-                                held_btn = None
-                            elif label == "FIRE" and state["turn"] == "P1":
-                                state["proj"] = fire_shot(state["p1"], state["terrain"])
-                                state["turn"] = "P1_FLY"
-                                held_btn = None
-                            elif state["turn"] == "P1":
-                                held_btn = label
-                            break
-                            
-                elif app_screen == "GAME_OVER":
-                    if go_restart_btn.collidepoint(pos):
-                        state = new_match()
-                        app_screen = "PLAYING"
-                    elif go_home_btn.collidepoint(pos):
-                        app_screen = "HOME"
-                        
-            elif event.type == pygame.MOUSEBUTTONUP:
+            elif event.type in (pygame.MOUSEBUTTONUP, pygame.FINGERUP):
                 held_btn = None
+
+        # Continuous repeat when finger stays pressed on L, R, A+, A-, P+, P-
+        if app_screen == "PLAYING" and state["turn"] == "P1" and held_btn:
+            if held_delay > 0:
+                held_delay -= dt
+            else:
+                apply_control_step(state["p1"], held_btn, is_tap=False)
 
         # Update explosion particles & shockwave
         for pt in state["particles"][:]:
@@ -319,24 +355,6 @@ def main():
             state["shockwave"]["alpha"] -= 16
             if state["shockwave"]["alpha"] <= 0:
                 state["shockwave"] = None
-
-        # Player continuous button hold adjustments
-        if app_screen == "PLAYING" and state["turn"] == "P1" and held_btn:
-            p1 = state["p1"]
-            if held_btn == "L" and p1["fuel"] > 0 and p1["x"] > 24:
-                p1["x"] -= 1.5
-                p1["fuel"] = max(0, p1["fuel"] - 0.5)
-            elif held_btn == "R" and p1["fuel"] > 0 and p1["x"] < WORLD_WIDTH // 2 - 40:
-                p1["x"] += 1.5
-                p1["fuel"] = max(0, p1["fuel"] - 0.5)
-            elif held_btn == "A+":
-                p1["angle"] = min(180, p1["angle"] + 1.0)
-            elif held_btn == "A-":
-                p1["angle"] = max(0, p1["angle"] - 1.0)
-            elif held_btn == "P+":
-                p1["power"] = min(100, p1["power"] + 1.0)
-            elif held_btn == "P-":
-                p1["power"] = max(10, p1["power"] - 1.0)
 
         # Smart AI Turn Sequence & Bullet Physics
         if app_screen == "PLAYING":
