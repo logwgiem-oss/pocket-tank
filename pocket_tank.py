@@ -8,34 +8,28 @@ import os
 def main():
     pygame.init()
 
-    # Viewport resolution (480x320 scales cleanly to any Raspberry Pi screen/window)
+    # Virtual layout grid (scales mathematically to any window/fullscreen size at 100% native sharpness)
     WIDTH, HEIGHT = 480, 320
     WORLD_WIDTH = 1200
     HUD_HEIGHT = 56
     PLAY_HEIGHT = HEIGHT - HUD_HEIGHT
 
-    # Start in a window smaller than the Raspberry Pi display (~75% of screen)
     info = pygame.display.Info()
     disp_w = info.current_w if info.current_w > 0 else 800
     disp_h = info.current_h if info.current_h > 0 else 480
-    win_w = max(320, int(disp_w * 0.75))
-    win_h = max(210, int(disp_h * 0.75))
+    win_h = max(240, int(disp_h * 0.75))
+    win_w = min(disp_w - 20, int(win_h * 1.5))
 
+    is_fullscreen = False
     try:
         screen = pygame.display.set_mode((win_w, win_h), pygame.RESIZABLE)
     except Exception:
         screen = pygame.display.set_mode((win_w, win_h))
 
-    pygame.display.set_caption("Tank Game")
-    canvas = pygame.Surface((WIDTH, HEIGHT))
-
+    pygame.display.set_caption("Pocket Tank")
     clock = pygame.time.Clock()
-    title_font = pygame.font.SysFont(None, 46, bold=True)
-    big_font = pygame.font.SysFont(None, 30, bold=True)
-    btn_font = pygame.font.SysFont(None, 20, bold=True)
-    hud_font = pygame.font.SysFont(None, 17, bold=True)
 
-    # Classic Tank Game Colors
+    # Colors
     SKY = (20, 28, 45)
     GROUND_TOP = (60, 155, 75)
     GROUND_FILL = (85, 60, 40)
@@ -51,12 +45,16 @@ def main():
     BTN_GREEN = (50, 150, 90)
     OVERLAY_BG = (12, 16, 28, 220)
 
-    # Home & Game Over Buttons
-    home_play_btn = pygame.Rect(WIDTH // 2 - 85, 185, 170, 48)
+    # Virtual 480x320 hitboxes
+    diff_buttons = [
+        ("EASY",   pygame.Rect(WIDTH // 2 - 135, 132, 84, 34)),
+        ("NORMAL", pygame.Rect(WIDTH // 2 - 42,  132, 84, 34)),
+        ("HARD",   pygame.Rect(WIDTH // 2 + 51,  132, 84, 34)),
+    ]
+    home_play_btn = pygame.Rect(WIDTH // 2 - 85, 182, 170, 48)
     go_restart_btn = pygame.Rect(WIDTH // 2 - 85, 165, 170, 44)
     go_home_btn = pygame.Rect(WIDTH // 2 - 85, 220, 170, 40)
 
-    # Bottom Button Bar: L | R | A+ | A- | FIRE | P+ | P- | RST
     by = PLAY_HEIGHT + 6
     bh = HUD_HEIGHT - 12
     controls = [
@@ -70,12 +68,49 @@ def main():
         ("RST",  pygame.Rect(427, by, 49, bh), BTN_RST),
     ]
 
-    def to_virtual_pos(pos):
+    def get_viewport():
         sw, sh = screen.get_size()
-        return (
-            int(pos[0] * (WIDTH / max(1, sw))),
-            int(pos[1] * (HEIGHT / max(1, sh)))
+        scale = min(sw / float(WIDTH), sh / float(HEIGHT))
+        vw = max(1, int(WIDTH * scale))
+        vh = max(1, int(HEIGHT * scale))
+        ox = (sw - vw) // 2
+        oy = (sh - vh) // 2
+        return ox, oy, vw, vh, scale
+
+    def s_rect(rect, vp):
+        """Converts a virtual 480x320 Rect into native screen pixel coordinates."""
+        ox, oy, _, _, scale = vp
+        return pygame.Rect(
+            ox + int(rect.x * scale),
+            oy + int(rect.y * scale),
+            max(1, int(rect.w * scale)),
+            max(1, int(rect.h * scale))
         )
+
+    def s_pt(vx, vy, vp):
+        ox, oy, _, _, scale = vp
+        return (ox + int(vx * scale), oy + int(vy * scale))
+
+    font_cache = {}
+    def get_scaled_font(base_size, scale):
+        px = max(11, int(base_size * scale))
+        if px not in font_cache:
+            font_cache[px] = pygame.font.SysFont("sans", px, bold=True)
+        return font_cache[px]
+
+    def draw_crisp_text(target_surf, text, vx, vy, base_size, color, vp, center_x=False, center_y=False):
+        ox, oy, _, _, scale = vp
+        f = get_scaled_font(base_size, scale)
+        lbl = f.render(text, True, color)
+        px = ox + int(vx * scale) - (lbl.get_width() // 2 if center_x else 0)
+        py = oy + int(vy * scale) - (lbl.get_height() // 2 if center_y else 0)
+        target_surf.blit(lbl, (px, py))
+
+    def to_virtual_pos(pos):
+        ox, oy, _, _, scale = get_viewport()
+        vx = int((pos[0] - ox) / max(0.01, scale))
+        vy = int((pos[1] - oy) / max(0.01, scale))
+        return (max(0, min(WIDTH - 1, vx)), max(0, min(HEIGHT - 1, vy)))
 
     def generate_terrain():
         terrain = []
@@ -128,7 +163,6 @@ def main():
         }
 
     def apply_control_step(p1, label, is_tap=False):
-        """Applies an immediate step on tap, or continuous smooth movement when held."""
         move_step = 4.0 if is_tap else 1.5
         fuel_cost = 1.5 if is_tap else 0.5
         val_step = 2.0 if is_tap else 1.0
@@ -167,7 +201,7 @@ def main():
                 "vx": math.cos(ang) * spd,
                 "vy": math.sin(ang) * spd,
                 "life": random.randint(24, 46),
-                "size": random.randint(2, 4),
+                "size": random.uniform(2.0, 4.0),
                 "color": random.choice(colors)
             })
 
@@ -207,7 +241,7 @@ def main():
             ai["target_x"] = curr_x
         ai["move_timer"] = 1200
 
-    def solve_ai_shot(ai, p1, terrain):
+    def solve_ai_shot(ai, p1, terrain, diff_mode):
         best_angle = 135
         best_power = 65
         best_dist = 9999.0
@@ -244,24 +278,31 @@ def main():
                         break
 
         ai["shots_taken"] += 1
-        spread_factor = max(0.35, 1.15 - (ai["shots_taken"] * 0.2))
+        diff_mult = {"EASY": 1.45, "NORMAL": 1.0, "HARD": 0.55}[diff_mode]
+        spread_factor = max(0.30, (1.15 - (ai["shots_taken"] * 0.2)) * diff_mult)
         ang_err = random.uniform(-8.5, 8.5) * spread_factor
         pwr_err = random.uniform(-13.0, 13.0) * spread_factor
 
         ai["target_angle"] = max(95, min(175, best_angle + ang_err))
         ai["target_power"] = max(15, min(100, best_power + pwr_err))
 
-    def draw_tank(surf, screen_x, y, angle, color, scale=1.0):
-        ix = int(screen_x)
-        w, h = int(24 * scale), int(10 * scale)
-        r = int(7 * scale)
-        barrel = int(16 * scale)
-        pygame.draw.rect(surf, color, (ix - w // 2, y - h, w, h))
-        pygame.draw.circle(surf, color, (ix, y - h), r)
+    def draw_tank_native(surf, vx, vy, angle, color, vp, tank_scale=1.0):
+        """Draws tanks directly at native screen resolution for smooth, non-pixelated lines."""
+        ox, oy, _, _, scale = vp
+        s = scale * tank_scale
+        cx = ox + int(vx * scale)
+        cy = oy + int(vy * scale)
+        w = max(8, int(24 * s))
+        h = max(4, int(10 * s))
+        r = max(3, int(7 * s))
+        barrel = max(6, int(16 * s))
+
+        pygame.draw.rect(surf, color, (cx - w // 2, cy - h, w, h))
+        pygame.draw.circle(surf, color, (cx, cy - h), r)
         rad = math.radians(angle)
-        bx = ix + math.cos(rad) * barrel
-        by = (y - h) - math.sin(rad) * barrel
-        pygame.draw.line(surf, WHITE, (ix, y - h), (bx, by), max(2, int(3 * scale)))
+        bx = cx + math.cos(rad) * barrel
+        by = (cy - h) - math.sin(rad) * barrel
+        pygame.draw.line(surf, WHITE, (cx, cy - h), (int(bx), int(by)), max(2, int(3 * s)))
 
     def explode(terrain, ex, ey, radius=28):
         for x in range(max(0, int(ex - radius)), min(WORLD_WIDTH, int(ex + radius))):
@@ -270,20 +311,25 @@ def main():
             if terrain[x] < ey + depth:
                 terrain[x] = min(PLAY_HEIGHT - 8, int(max(terrain[x], ey + depth)))
 
-    def draw_button(surf, rect, text, bg_color, font_obj=btn_font):
-        pygame.draw.rect(surf, bg_color, rect)
-        pygame.draw.rect(surf, WHITE, rect, 2)
-        lbl = font_obj.render(text, True, WHITE)
-        surf.blit(lbl, (rect.centerx - lbl.get_width() // 2, rect.centery - lbl.get_height() // 2))
+    def draw_button_box(surf, rect, bg_color, vp):
+        sr = s_rect(rect, vp)
+        border = max(1, int(2 * vp[4]))
+        pygame.draw.rect(surf, bg_color, sr)
+        pygame.draw.rect(surf, WHITE, sr, border)
 
     app_screen = "HOME"
+    difficulty = "NORMAL"
     state = new_match()
     held_btn = None
     held_delay = 0
 
     def handle_pointer_down(vpos):
-        nonlocal app_screen, state, held_btn, held_delay
+        nonlocal app_screen, difficulty, state, held_btn, held_delay
         if app_screen == "HOME":
+            for d_name, d_rect in diff_buttons:
+                if d_rect.collidepoint(vpos):
+                    difficulty = d_name
+                    return
             if home_play_btn.collidepoint(vpos):
                 state = new_match()
                 app_screen = "PLAYING"
@@ -298,10 +344,9 @@ def main():
                         state["turn"] = "P1_FLY"
                         held_btn = None
                     elif state["turn"] == "P1":
-                        # Apply immediate tap step AND arm press-and-hold
                         apply_control_step(state["p1"], label, is_tap=True)
                         held_btn = label
-                        held_delay = 220  # Wait 220ms before continuous repeat starts
+                        held_delay = 220
                     break
         elif app_screen == "GAME_OVER":
             if go_restart_btn.collidepoint(vpos):
@@ -319,29 +364,64 @@ def main():
                 sys.exit()
                 
             elif event.type == pygame.VIDEORESIZE:
-                try:
-                    screen = pygame.display.set_mode((event.w, event.h), pygame.RESIZABLE)
-                except Exception:
-                    pass
+                if not is_fullscreen:
+                    try:
+                        screen = pygame.display.set_mode((event.w, event.h), pygame.RESIZABLE)
+                    except Exception:
+                        pass
+
+            elif event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_F11:
+                    is_fullscreen = not is_fullscreen
+                    if is_fullscreen:
+                        screen = pygame.display.set_mode((disp_w, disp_h), pygame.FULLSCREEN)
+                    else:
+                        screen = pygame.display.set_mode((win_w, win_h), pygame.RESIZABLE)
+                elif app_screen == "HOME" and event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                    state = new_match()
+                    app_screen = "PLAYING"
+                elif app_screen == "PLAYING" and state["turn"] == "P1":
+                    if event.key in (pygame.K_SPACE, pygame.K_RETURN):
+                        state["proj"] = fire_shot(state["p1"], state["terrain"])
+                        state["turn"] = "P1_FLY"
+                        held_btn = None
+                    elif event.key == pygame.K_r:
+                        state = new_match()
+                elif app_screen == "GAME_OVER" and event.key in (pygame.K_RETURN, pygame.K_SPACE):
+                    state = new_match()
+                    app_screen = "PLAYING"
                 
             elif event.type == pygame.MOUSEBUTTONDOWN:
                 handle_pointer_down(to_virtual_pos(event.pos))
 
             elif event.type == pygame.FINGERDOWN:
-                # Direct touchscreen support (normalized 0.0-1.0 coordinates)
-                handle_pointer_down((int(event.x * WIDTH), int(event.y * HEIGHT)))
+                sw, sh = screen.get_size()
+                handle_pointer_down(to_virtual_pos((int(event.x * sw), int(event.y * sh))))
                         
             elif event.type in (pygame.MOUSEBUTTONUP, pygame.FINGERUP):
                 held_btn = None
 
-        # Continuous repeat when finger stays pressed on L, R, A+, A-, P+, P-
+        if app_screen == "PLAYING" and state["turn"] == "P1":
+            keys = pygame.key.get_pressed()
+            if keys[pygame.K_LEFT] or keys[pygame.K_a]:
+                apply_control_step(state["p1"], "L", is_tap=False)
+            if keys[pygame.K_RIGHT] or keys[pygame.K_d]:
+                apply_control_step(state["p1"], "R", is_tap=False)
+            if keys[pygame.K_UP]:
+                apply_control_step(state["p1"], "A+", is_tap=False)
+            if keys[pygame.K_DOWN]:
+                apply_control_step(state["p1"], "A-", is_tap=False)
+            if keys[pygame.K_w]:
+                apply_control_step(state["p1"], "P+", is_tap=False)
+            if keys[pygame.K_s]:
+                apply_control_step(state["p1"], "P-", is_tap=False)
+
         if app_screen == "PLAYING" and state["turn"] == "P1" and held_btn:
             if held_delay > 0:
                 held_delay -= dt
             else:
                 apply_control_step(state["p1"], held_btn, is_tap=False)
 
-        # Update explosion particles & shockwave
         for pt in state["particles"][:]:
             pt["x"] += pt["vx"]
             pt["y"] += pt["vy"]
@@ -356,7 +436,6 @@ def main():
             if state["shockwave"]["alpha"] <= 0:
                 state["shockwave"] = None
 
-        # Smart AI Turn Sequence & Bullet Physics
         if app_screen == "PLAYING":
             ai = state["ai"]
 
@@ -385,7 +464,7 @@ def main():
                     ai["x"] += step
                     ai["fuel"] = max(0, ai["fuel"] - 0.5)
                 else:
-                    solve_ai_shot(ai, state["p1"], state["terrain"])
+                    solve_ai_shot(ai, state["p1"], state["terrain"], difficulty)
                     state["turn"] = "AI_AIM"
 
             elif state["turn"] == "AI_AIM":
@@ -429,7 +508,6 @@ def main():
                     state["next_turn"] = "AI_MOVE" if state["turn"] == "P1_FLY" else "P1"
                     state["turn"] = "IMPACT_HOLD"
 
-            # --- CAMERA TRACKING ---
             if state["proj"]:
                 desired_cam = state["proj"]["x"] - WIDTH * 0.5
                 state["cam_x"] += (desired_cam - state["cam_x"]) * 0.25
@@ -445,125 +523,151 @@ def main():
 
             state["cam_x"] = max(0.0, min(float(WORLD_WIDTH - WIDTH), state["cam_x"]))
 
-        # --- RENDERING ---
-        canvas.fill(SKY)
+        # --- NATIVE RESOLUTION RENDERING (ZERO PIXELATION) ---
+        screen.fill((12, 16, 26))
+        vp = get_viewport()
+        ox, oy, vw, vh, scale = vp
+
+        # Viewport Sky Background
+        pygame.draw.rect(screen, SKY, (ox, oy, vw, vh))
 
         if app_screen == "HOME":
-            pygame.draw.rect(canvas, GROUND_TOP, (0, 260, WIDTH, 10))
-            pygame.draw.rect(canvas, GROUND_FILL, (0, 270, WIDTH, 50))
-            draw_tank(canvas, 95, 260, 40, P1_COLOR, scale=1.5)
-            draw_tank(canvas, WIDTH - 95, 260, 140, AI_COLOR, scale=1.5)
+            pygame.draw.rect(screen, GROUND_TOP, s_rect(pygame.Rect(0, 260, WIDTH, 10), vp))
+            pygame.draw.rect(screen, GROUND_FILL, s_rect(pygame.Rect(0, 270, WIDTH, 50), vp))
+            draw_tank_native(screen, 85, 260, 40, P1_COLOR, vp, tank_scale=1.5)
+            draw_tank_native(screen, WIDTH - 85, 260, 140, AI_COLOR, vp, tank_scale=1.5)
 
-            title = title_font.render("TANK GAME", True, YELLOW)
-            sub = hud_font.render("Raspberry Pi Touch Edition", True, (190, 210, 230))
-            canvas.blit(title, (WIDTH // 2 - title.get_width() // 2, 55))
-            canvas.blit(sub, (WIDTH // 2 - sub.get_width() // 2, 102))
+            draw_crisp_text(screen, "POCKET TANK", WIDTH // 2, 50, 36, YELLOW, vp, center_x=True)
+            draw_crisp_text(screen, "Touch & Keyboard Artillery Battle", WIDTH // 2, 92, 14, (190, 210, 230), vp, center_x=True)
 
-            draw_button(canvas, home_play_btn, "START GAME", BTN_GREEN, big_font)
+            for d_name, d_rect in diff_buttons:
+                col = BTN_PRESSED if difficulty == d_name else BTN_BG
+                draw_button_box(screen, d_rect, col, vp)
+                draw_crisp_text(screen, d_name, d_rect.centerx, d_rect.centery, 13, WHITE, vp, center_x=True, center_y=True)
+
+            draw_button_box(screen, home_play_btn, BTN_GREEN, vp)
+            draw_crisp_text(screen, "START GAME", home_play_btn.centerx, home_play_btn.centery, 22, WHITE, vp, center_x=True, center_y=True)
 
         elif app_screen in ("PLAYING", "GAME_OVER"):
             cam_i = int(state["cam_x"])
+            play_bottom_px = oy + int(PLAY_HEIGHT * scale)
 
-            # Visible slice of Terrain
-            for sx in range(WIDTH):
-                wx = cam_i + sx
-                if 0 <= wx < WORLD_WIDTH:
-                    y = state["terrain"][wx]
-                    pygame.draw.line(canvas, GROUND_TOP, (sx, y), (sx, y + 6))
-                    pygame.draw.line(canvas, GROUND_FILL, (sx, y + 6), (sx, PLAY_HEIGHT))
+            # Smooth Native-Resolution Terrain Polygon & Grass Ridge
+            dirt_pts = [(ox, play_bottom_px)]
+            grass_pts = []
+            step_wx = max(1, int(2 / max(0.5, scale)))
+            for wx_off in range(0, WIDTH + step_wx, step_wx):
+                wx = min(WORLD_WIDTH - 1, cam_i + min(WIDTH, wx_off))
+                sx_px = ox + int(min(WIDTH, wx_off) * scale)
+                sy_px = oy + int(state["terrain"][wx] * scale)
+                dirt_pts.append((sx_px, sy_px))
+                grass_pts.append((sx_px, sy_px))
+            dirt_pts.append((ox + vw, play_bottom_px))
+
+            pygame.draw.polygon(screen, GROUND_FILL, dirt_pts)
+            if len(grass_pts) > 1:
+                pygame.draw.lines(screen, GROUND_TOP, False, grass_pts, max(3, int(6 * scale)))
 
             # Tanks
             p1_wx = int(state["p1"]["x"])
             ai_wx = int(state["ai"]["x"])
             p1_y = state["terrain"][p1_wx]
             ai_y = state["terrain"][ai_wx]
-            draw_tank(canvas, p1_wx - cam_i, p1_y, state["p1"]["angle"], P1_COLOR)
-            draw_tank(canvas, ai_wx - cam_i, ai_y, state["ai"]["angle"], AI_COLOR)
+            draw_tank_native(screen, p1_wx - cam_i, p1_y, state["p1"]["angle"], P1_COLOR, vp)
+            draw_tank_native(screen, ai_wx - cam_i, ai_y, state["ai"]["angle"], AI_COLOR, vp)
 
             # Projectile
             if state["proj"]:
-                px_s = int(state["proj"]["x"] - cam_i)
-                py_s = int(state["proj"]["y"])
-                pygame.draw.circle(canvas, YELLOW, (px_s, py_s), 4)
+                px_s, py_s = s_pt(state["proj"]["x"] - cam_i, state["proj"]["y"], vp)
+                pygame.draw.circle(screen, YELLOW, (px_s, py_s), max(3, int(4 * scale)))
 
             # Particle Explosion & Shockwave Ring
             if state["shockwave"]:
                 sw = state["shockwave"]
-                sw_surf = pygame.Surface((WIDTH, PLAY_HEIGHT), pygame.SRCALPHA)
+                sw_surf = pygame.Surface((vw, int(PLAY_HEIGHT * scale)), pygame.SRCALPHA)
                 pygame.draw.circle(
                     sw_surf,
                     (255, 200, 90, max(0, sw["alpha"])),
-                    (int(sw["x"] - cam_i), int(sw["y"])),
-                    int(sw["r"]),
-                    2
+                    (int((sw["x"] - cam_i) * scale), int(sw["y"] * scale)),
+                    max(2, int(sw["r"] * scale)),
+                    max(1, int(2 * scale))
                 )
-                canvas.blit(sw_surf, (0, 0))
+                screen.blit(sw_surf, (ox, oy))
 
             for pt in state["particles"]:
-                px_s = int(pt["x"] - cam_i)
-                py_s = int(pt["y"])
-                if 0 <= px_s < WIDTH and 0 <= py_s < PLAY_HEIGHT:
-                    pygame.draw.rect(canvas, pt["color"], (px_s, py_s, pt["size"], pt["size"]))
+                vx_rel = pt["x"] - cam_i
+                if 0 <= vx_rel < WIDTH and 0 <= pt["y"] < PLAY_HEIGHT:
+                    px_s, py_s = s_pt(vx_rel, pt["y"], vp)
+                    psz = max(2, int(pt["size"] * scale))
+                    pygame.draw.rect(screen, pt["color"], (px_s, py_s, psz, psz))
 
-            # Top HUD: Health Bars
-            pygame.draw.rect(canvas, (40, 40, 40), (8, 8, 84, 12))
-            pygame.draw.rect(canvas, P1_COLOR, (8, 8, int(0.84 * state["p1"]["hp"]), 12))
-            canvas.blit(hud_font.render(f"P1: {state['p1']['hp']}", True, WHITE), (8, 22))
+            # Top HUD Health Bars
+            pygame.draw.rect(screen, (40, 40, 40), s_rect(pygame.Rect(8, 8, 84, 12), vp))
+            pygame.draw.rect(screen, P1_COLOR, s_rect(pygame.Rect(8, 8, int(0.84 * state["p1"]["hp"]), 12), vp))
+            draw_crisp_text(screen, f"P1: {state['p1']['hp']}", 8, 22, 13, WHITE, vp)
 
-            pygame.draw.rect(canvas, (40, 40, 40), (100, 8, 84, 12))
-            pygame.draw.rect(canvas, AI_COLOR, (100, 8, int(0.84 * state["ai"]["hp"]), 12))
-            canvas.blit(hud_font.render(f"AI: {state['ai']['hp']}", True, WHITE), (100, 22))
+            pygame.draw.rect(screen, (40, 40, 40), s_rect(pygame.Rect(100, 8, 84, 12), vp))
+            pygame.draw.rect(screen, AI_COLOR, s_rect(pygame.Rect(100, 8, int(0.84 * state["ai"]["hp"]), 12), vp))
+            draw_crisp_text(screen, f"AI: {state['ai']['hp']}", 100, 22, 13, WHITE, vp)
 
             # Mini-Radar Strip
-            radar_x, radar_y, radar_w, radar_h = 194, 8, 96, 14
-            pygame.draw.rect(canvas, (30, 38, 55), (radar_x, radar_y, radar_w, radar_h))
-            pygame.draw.rect(canvas, (90, 110, 140), (radar_x, radar_y, radar_w, radar_h), 1)
-            cam_rx = radar_x + int((cam_i / WORLD_WIDTH) * radar_w)
-            cam_rw = max(8, int((WIDTH / WORLD_WIDTH) * radar_w))
-            pygame.draw.rect(canvas, (70, 85, 115), (cam_rx, radar_y + 1, cam_rw, radar_h - 2))
-            p1_rx = radar_x + int((p1_wx / WORLD_WIDTH) * radar_w)
-            ai_rx = radar_x + int((ai_wx / WORLD_WIDTH) * radar_w)
-            pygame.draw.circle(canvas, P1_COLOR, (p1_rx, radar_y + 7), 3)
-            pygame.draw.circle(canvas, AI_COLOR, (ai_rx, radar_y + 7), 3)
+            radar_r = s_rect(pygame.Rect(194, 8, 96, 14), vp)
+            pygame.draw.rect(screen, (30, 38, 55), radar_r)
+            pygame.draw.rect(screen, (90, 110, 140), radar_r, 1)
+            cam_rx = 194 + int((cam_i / WORLD_WIDTH) * 96)
+            cam_rw = max(8, int((WIDTH / WORLD_WIDTH) * 96))
+            pygame.draw.rect(screen, (70, 85, 115), s_rect(pygame.Rect(cam_rx, 9, cam_rw, 12), vp))
+            p1_rx, p1_ry = s_pt(194 + (p1_wx / WORLD_WIDTH) * 96, 15, vp)
+            ai_rx, ai_ry = s_pt(194 + (ai_wx / WORLD_WIDTH) * 96, 15, vp)
+            pygame.draw.circle(screen, P1_COLOR, (p1_rx, p1_ry), max(2, int(3 * scale)))
+            pygame.draw.circle(screen, AI_COLOR, (ai_rx, ai_ry), max(2, int(3 * scale)))
 
             # Angle / Power / Fuel Readout
-            info_txt = hud_font.render(
+            draw_crisp_text(
+                screen,
                 f"A:{int(state['p1']['angle'])}  P:{int(state['p1']['power'])}  F:{int(state['p1']['fuel'])}",
-                True, YELLOW
+                302, 8, 13, YELLOW, vp
             )
-            canvas.blit(info_txt, (302, 10))
 
-            # Bottom Control Button Bar (L, R, A+, A-, FIRE, P+, P-, RST)
-            pygame.draw.rect(canvas, BAR_BG, (0, PLAY_HEIGHT, WIDTH, HUD_HEIGHT))
-            pygame.draw.line(canvas, (70, 85, 110), (0, PLAY_HEIGHT), (WIDTH, PLAY_HEIGHT), 2)
+            # Bottom Control Button Bar
+            pygame.draw.rect(screen, BAR_BG, s_rect(pygame.Rect(0, PLAY_HEIGHT, WIDTH, HUD_HEIGHT), vp))
+            p1_line_start = s_pt(0, PLAY_HEIGHT, vp)
+            p1_line_end = s_pt(WIDTH, PLAY_HEIGHT, vp)
+            pygame.draw.line(screen, (70, 85, 110), p1_line_start, p1_line_end, max(1, int(2 * scale)))
 
             for label, rect, base_color in controls:
                 if label == "FIRE":
                     color = BTN_FIRE if state["turn"] == "P1" else (95, 40, 40)
-                    draw_button(canvas, rect, label, color, big_font)
+                    sz = 22
                 else:
                     color = BTN_PRESSED if held_btn == label else base_color
-                    draw_button(canvas, rect, label, color, btn_font)
+                    sz = 15
+                draw_button_box(screen, rect, color, vp)
+                draw_crisp_text(screen, label, rect.centerx, rect.centery, sz, WHITE, vp, center_x=True, center_y=True)
 
             if app_screen == "GAME_OVER":
-                overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+                overlay = pygame.Surface((vw, vh), pygame.SRCALPHA)
                 overlay.fill(OVERLAY_BG)
-                canvas.blit(overlay, (0, 0))
+                screen.blit(overlay, (ox, oy))
 
                 panel = pygame.Rect(WIDTH // 2 - 125, 45, 250, 230)
-                pygame.draw.rect(canvas, (28, 36, 56), panel)
-                pygame.draw.rect(canvas, YELLOW, panel, 2)
+                spanel = s_rect(panel, vp)
+                pygame.draw.rect(screen, (28, 36, 56), spanel)
+                pygame.draw.rect(screen, YELLOW, spanel, max(1, int(2 * scale)))
 
-                over_lbl = title_font.render(state["winner"], True, YELLOW)
-                score_lbl = btn_font.render(f"P1 HP: {state['p1']['hp']}   |   AI HP: {state['ai']['hp']}", True, WHITE)
-                canvas.blit(over_lbl, (WIDTH // 2 - over_lbl.get_width() // 2, 65))
-                canvas.blit(score_lbl, (WIDTH // 2 - score_lbl.get_width() // 2, 118))
+                draw_crisp_text(screen, state["winner"], WIDTH // 2, 76, 34, YELLOW, vp, center_x=True)
+                draw_crisp_text(
+                    screen,
+                    f"P1 HP: {state['p1']['hp']}   |   AI HP: {state['ai']['hp']}",
+                    WIDTH // 2, 120, 15, WHITE, vp, center_x=True
+                )
 
-                draw_button(canvas, go_restart_btn, "RESTART", BTN_GREEN, btn_font)
-                draw_button(canvas, go_home_btn, "HOME MENU", BTN_BG, hud_font)
+                draw_button_box(screen, go_restart_btn, BTN_GREEN, vp)
+                draw_crisp_text(screen, "RESTART", go_restart_btn.centerx, go_restart_btn.centery, 16, WHITE, vp, center_x=True, center_y=True)
 
-        scaled_surf = pygame.transform.smoothscale(canvas, screen.get_size())
-        screen.blit(scaled_surf, (0, 0))
+                draw_button_box(screen, go_home_btn, BTN_BG, vp)
+                draw_crisp_text(screen, "HOME MENU", go_home_btn.centerx, go_home_btn.centery, 13, WHITE, vp, center_x=True, center_y=True)
+
         pygame.display.flip()
 
 if __name__ == "__main__":
