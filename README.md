@@ -1,7 +1,7 @@
 <div align="center">
   <img src="icon-64.png" alt="Pocket Tank Logo" width="80" height="80">
   <h1>Pocket Tank</h1>
-  <p>A lightweight touchscreen and keyboard tank artillery game built for Raspberry Pi displays.</p>
+  <p>A lightweight touchscreen and keyboard tank artillery game built for Raspberry Pi and Linux.</p>
 </div>
 
 ---
@@ -19,4 +19,4 @@
 Open a terminal on your Raspberry Pi and run:
 
 ```bash
-git clone https://github.com ~/pocket-tank && bash ~/pocket-tank/install.sh
+git clone https://github.com/logwgiem-oss/pocket-tank.git ~/pocket-tank && bash ~/pocket-tank/install.sh
