@@ -3,12 +3,12 @@ set -e
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-echo "Installing Pygame..."
+echo "Installing dependencies..."
 sudo apt-get update -qq
 sudo apt-get install -y python3-pygame desktop-file-utils
 
 echo "Generating app icon..."
-python3 -c "
+SDL_VIDEODRIVER=dummy python3 -c "
 import pygame
 pygame.init()
 s = pygame.Surface((64, 64), pygame.SRCALPHA)
@@ -18,13 +18,13 @@ pygame.draw.line(s, (255, 255, 255), (32, 30), (54, 16), 5)
 pygame.image.save(s, '$APP_DIR/icon.png')
 "
 
-echo "Registering Tank Game in the Games tab..."
+echo "Adding Pocket Tank to the Raspberry Pi Games menu..."
 sudo tee /usr/share/applications/pocket-tank.desktop > /dev/null <<EOF
 [Desktop Entry]
 Version=1.0
-Name=Tank Game
+Name=Pocket Tank
 GenericName=Artillery Game
-Comment=Touchscreen Tank Artillery Game
+Comment=Touchscreen & Keyboard Tank Artillery Game
 Exec=/usr/bin/python3 $APP_DIR/pocket_tank.py
 Path=$APP_DIR
 Icon=$APP_DIR/icon.png
@@ -37,7 +37,7 @@ EOF
 chmod +x "$APP_DIR/pocket_tank.py"
 sudo chmod 644 /usr/share/applications/pocket-tank.desktop
 
-sudo update-desktop-database /usr/share/applications/ || true
+sudo update-desktop-database /usr/share/applications/ 2>/dev/null || true
 lxpanelctl restart 2>/dev/null || true
 
-echo "Installed! Open Raspberry Pi Menu > Games > Tank Game."
+echo "Done! Pocket Tank is now installed under Menu > Games."
