@@ -7,16 +7,12 @@ echo "Installing dependencies..."
 sudo apt-get update -qq
 sudo apt-get install -y python3-pygame desktop-file-utils
 
-echo "Generating app icon..."
-SDL_VIDEODRIVER=dummy python3 -c "
-import pygame
-pygame.init()
-s = pygame.Surface((64, 64), pygame.SRCALPHA)
-pygame.draw.rect(s, (65, 165, 255), (10, 34, 44, 18))
-pygame.draw.circle(s, (65, 165, 255), (32, 32), 12)
-pygame.draw.line(s, (255, 255, 255), (32, 30), (54, 16), 5)
-pygame.image.save(s, '$APP_DIR/icon.png')
-"
+echo "Installing custom app icons..."
+sudo mkdir -p /usr/share/icons/hicolor/24x24/apps
+sudo mkdir -p /usr/share/icons/hicolor/64x64/apps
+sudo cp "$APP_DIR/icon-24.png" /usr/share/icons/hicolor/24x24/apps/pocket-tank.png
+sudo cp "$APP_DIR/icon-64.png" /usr/share/icons/hicolor/64x64/apps/pocket-tank.png
+sudo gtk-update-icon-cache -f /usr/share/icons/hicolor 2>/dev/null || true
 
 echo "Adding Pocket Tank to the Raspberry Pi Games menu..."
 sudo tee /usr/share/applications/pocket-tank.desktop > /dev/null <<EOF
@@ -27,7 +23,7 @@ GenericName=Artillery Game
 Comment=Touchscreen & Keyboard Tank Artillery Game
 Exec=/usr/bin/python3 $APP_DIR/pocket_tank.py
 Path=$APP_DIR
-Icon=$APP_DIR/icon.png
+Icon=pocket-tank
 Terminal=false
 Type=Application
 Categories=Game;ArcadeGame;
